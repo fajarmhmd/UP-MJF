@@ -1,0 +1,168 @@
+import React, { useEffect, useState } from 'react';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { View, ActivityIndicator, StyleSheet } from 'react-native';
+
+// Import Screens
+import WelcomeScreen from '../screens/WelcomeScreen';
+import HomeScreen from '../screens/HomeScreen';
+import InputProjectScreen from '../screens/InputProjectScreen'; 
+import NewProjectScreen from '../screens/NewProjectScreen'; 
+import SuccessInputScreen from '../screens/SuccessInputScreen';
+import DetailInputProjectScreen from '../screens/DetailInputProjectScreen'; 
+import SuccessCompletionScreen from '../screens/SuccessCompletionScreen'; 
+import FinishedProjectDetailScreen from '../screens/FinishedProjectDetailScreen';
+import SuccessDeletionScreen from '../screens/SuccessDeletionScreen'; 
+import MyProjectScreen from '../screens/MyProjectScreen'
+import ProjectDashboardScreen from "../screens/ProjectDashboardScreen";
+import InputRevenueScreen from '../screens/InputRevenueScreen'; 
+import InputExpenseScreen from '../screens/InputExpenseScreen';
+import SuccessInputTransactionScreen from '../screens/SuccessInputTransactionScreen';
+import TransactionDetailScreen from '../screens/TransactionDetailScreen';
+
+// Import Utilities
+import { getOnboardingStatus } from '../utils/storage'; 
+
+// --- DEFINISI TIPE PROYEK (SHARED TYPE) ---
+export type ProjectParams = {
+    id: string;
+    name: string;
+    nominal: string; 
+    nilaiKontrak?: string;
+    keterangan: string;
+    status: 'Sedang Berjalan' | 'Selesai';
+    pengeluaran?: string;
+};
+
+// --- TRANSACTION TYPE ---
+export type TransactionType = {
+  id: string;
+  type: 'pemasukan' | 'pengeluaran';
+  name: string;
+  keterangan?: string;
+  nominal: string;
+  date: string;
+  projectId: string;
+  projectName: string;
+  timestamp: number;
+};
+
+// --- DEFINISI TIPE NAVIGASI UTAMA ---
+export type RootStackParamList = {
+    Welcome: undefined;
+    Home: { 
+        newProject?: ProjectParams;        
+        deletedId?: string;                
+        completedProject?: ProjectParams; 
+        updatedProject?: ProjectParams;
+        newTransaction?: TransactionType;
+    } | undefined; 
+    InputProject: undefined; 
+    NewProject: undefined;
+    SuccessInput: ProjectParams; 
+    DetailInputProject: ProjectParams;
+    SuccessCompletion: Omit<ProjectParams, 'status'>; 
+    FinishedProjectDetail: ProjectParams;
+    SuccessDeletion: { id: string };
+    MyProject: undefined;
+    
+    ProjectDashboard: ProjectParams & {
+        revenueUpdate?: { id: string; amount: number; }; 
+        expenseUpdate?: { id: string; amount: number; };
+    }; 
+    
+    InputRevenue: { projectId: string; project: ProjectParams }; 
+    InputExpense: { projectId: string; project: ProjectParams };
+    InputPemasukan: undefined;
+    
+    // Tambahkan route baru untuk success transaction
+    SuccessInputTransaction: {
+        type: 'pemasukan' | 'pengeluaran';
+        amount: string;
+        name: string;
+        projectName: string;
+        projectId: string;
+        project?: ProjectParams;
+    };
+    
+    TransactionDetail: {
+        type: 'pemasukan' | 'pengeluaran';
+        transactions: TransactionType[];
+        projectName: string;
+    };
+    
+    // TAMBAHKAN ROUTE HISTORY
+    History: undefined;
+    TransactionHistory: { projectId: string };
+};
+
+const Stack = createNativeStackNavigator();
+
+const AppNavigator: React.FC = () => {
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasOnboarded, setHasOnboarded] = useState(false);
+
+  useEffect(() => {
+    const checkOnboarding = async () => {
+      try {
+        const status = await getOnboardingStatus();
+        setHasOnboarded(status);
+      } catch (error) {
+        console.error('Error checking onboarding status:', error);
+        setHasOnboarded(false);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    checkOnboarding();
+  }, []);
+
+  if (isLoading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#5C75F0" />
+      </View>
+    );
+  }
+
+  return (
+    <Stack.Navigator 
+        screenOptions={{ 
+            headerShown: false,
+            animation: 'slide_from_right', 
+        }}
+        initialRouteName={hasOnboarded ? "Home" : "Welcome"}
+    >
+        <Stack.Screen name="Welcome" component={WelcomeScreen} />
+        <Stack.Screen name="Home" component={HomeScreen} />
+        <Stack.Screen name="InputProject" component={InputProjectScreen} />
+        <Stack.Screen name="NewProject" component={NewProjectScreen} />
+        <Stack.Screen name="SuccessInput" component={SuccessInputScreen} />
+        <Stack.Screen name="DetailInputProject" component={DetailInputProjectScreen} />
+        <Stack.Screen name="SuccessCompletion" component={SuccessCompletionScreen} />
+        <Stack.Screen name="FinishedProjectDetail" component={FinishedProjectDetailScreen} />
+        <Stack.Screen name="SuccessDeletion" component={SuccessDeletionScreen} />
+        <Stack.Screen name="MyProject" component={MyProjectScreen} />
+        <Stack.Screen name="ProjectDashboard" component={ProjectDashboardScreen} />
+        <Stack.Screen name="InputExpense" component={InputExpenseScreen} />
+        <Stack.Screen name="InputRevenue" component={InputRevenueScreen} />
+        <Stack.Screen name="InputPemasukan" component={InputRevenueScreen} />
+        
+        {/* Tambahkan route baru */}
+        <Stack.Screen name="SuccessInputTransaction" component={SuccessInputTransactionScreen} />
+        <Stack.Screen name="TransactionDetail" component={TransactionDetailScreen} />
+        
+        {/* TAMBAHKAN SCREEN HISTORY */}
+    </Stack.Navigator>
+  );
+};
+
+const styles = StyleSheet.create({
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+});
+
+export default AppNavigator;
