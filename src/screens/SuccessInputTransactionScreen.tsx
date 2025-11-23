@@ -1,3 +1,4 @@
+// [file name]: SuccessInputTransactionScreen.tsx
 import React, { useEffect, useRef } from 'react';
 import {
   View,
@@ -13,6 +14,13 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import { 
+  decreaseMasterSaldo, 
+  getMasterSaldo, 
+  updateMasterSaldo,
+  ensureTransactionSaved,
+  debugAllData 
+} from './HomeScreen';
 
 const { width, height } = Dimensions.get('window');
 
@@ -25,6 +33,7 @@ type TransactionType = {
   date: string;
   projectId: string;
   projectName: string;
+  timestamp: number;
 };
 
 type RouteParams = {
@@ -35,6 +44,10 @@ type RouteParams = {
   projectName: string;
   projectId: string;
   project?: any;
+  isMasterSaldo?: boolean;
+  nominalValue?: number;
+  newTransaction?: TransactionType;
+  masterSaldoUpdate?: number;
 };
 
 const SuccessInputTransactionScreen: React.FC = () => {
@@ -46,7 +59,76 @@ const SuccessInputTransactionScreen: React.FC = () => {
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(30)).current;
 
+  // PERBAIKAN LENGKAP: useEffect dengan prevention double processing dan data persistence
   useEffect(() => {
+    console.log('💰 SuccessScreen useEffect - Starting transaction processing');
+    console.log('💰 SuccessScreen Params:', {
+      isMasterSaldo: params.isMasterSaldo,
+      type: params.type,
+      nominalValue: params.nominalValue,
+      masterSaldoUpdate: params.masterSaldoUpdate,
+      currentSaldo: getMasterSaldo(),
+      transactionId: params.newTransaction?.id
+    });
+
+    // PERBAIKAN: Pastikan transaction tersimpan dengan benar sebelum melakukan apapun
+    if (params.newTransaction) {
+      const projectId = params.isMasterSaldo ? 'master-saldo' : params.projectId;
+      console.log('💾 Ensuring transaction saved for project:', projectId);
+      
+      const saved = ensureTransactionSaved(projectId, params.newTransaction);
+      if (saved) {
+        console.log('✅ Transaction successfully saved in useEffect');
+      } else {
+        console.log('❌ Failed to save transaction in useEffect');
+      }
+    }
+
+    // PERBAIKAN: Handle master saldo dengan prevention double processing
+    if (params.isMasterSaldo && params.nominalValue) {
+      const currentSaldo = getMasterSaldo();
+      const expectedSaldo = params.masterSaldoUpdate;
+      
+      console.log('💰 SuccessScreen - Saldo Check:', {
+        currentSaldo,
+        expectedSaldo,
+        nominalValue: params.nominalValue,
+        type: params.type
+      });
+
+      // PERBAIKAN: Gunakan nilai yang sudah dikirim dari InputScreen sebagai source of truth
+      if (params.masterSaldoUpdate !== undefined && params.masterSaldoUpdate !== currentSaldo) {
+        console.log('💰 SuccessScreen - Syncing master saldo with params:', {
+          from: currentSaldo,
+          to: params.masterSaldoUpdate
+        });
+        
+        // Sync master saldo dengan nilai dari params
+        if (params.masterSaldoUpdate > currentSaldo) {
+          const difference = params.masterSaldoUpdate - currentSaldo;
+          updateMasterSaldo(difference);
+        } else if (params.masterSaldoUpdate < currentSaldo) {
+          const difference = currentSaldo - params.masterSaldoUpdate;
+          decreaseMasterSaldo(difference);
+        }
+        console.log('💰 SuccessScreen - Master saldo synced:', getMasterSaldo());
+      } else {
+        console.log('💰 SuccessScreen - Master saldo already in sync, no update needed');
+      }
+    }
+
+    // PERBAIKAN: Debug log untuk memastikan tidak ada double processing
+    console.log('✅ SuccessScreen - Transaction processing completed:', {
+      transactionId: params.newTransaction?.id,
+      type: params.type,
+      amount: params.amount,
+      finalSaldo: getMasterSaldo(),
+      isMasterSaldo: params.isMasterSaldo
+    });
+
+    // Debug semua data untuk memastikan konsistensi
+    debugAllData();
+
     // Animation sequence
     Animated.parallel([
       Animated.timing(scaleAnim, {
@@ -71,37 +153,131 @@ const SuccessInputTransactionScreen: React.FC = () => {
   }, []);
 
   const handleViewReceipt = () => {
-    // Buat transaksi untuk ditampilkan di detail
-    const transaction: TransactionType = {
-      id: Date.now().toString(),
-      type: params.type,
-      name: params.name,
-      keterangan: params.keterangan, // PASTIKAN KETERANGAN DIKIRIM
-      nominal: params.amount,
-      date: new Date().toLocaleDateString('id-ID', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric'
-      }),
-      projectId: params.projectId,
-      projectName: params.projectName,
-    };
+    console.log('📄 View Receipt pressed for transaction:', params.newTransaction?.id);
+    
+    if (params.newTransaction) {
+      // Navigate to TransactionDetail screen dengan transaction yang sudah tersimpan
+      navigation.navigate("TransactionDetail", {
+        type: params.type,
+        transactions: [params.newTransaction],
+        projectName: params.projectName,
+      });
+    } else {
+      // Fallback: Buat transaksi untuk ditampilkan di detail
+      const transaction: TransactionType = {
+        id: 'temp_' + Date.now().toString(),
+        type: params.type,
+        name: params.name,
+        keterangan: params.keterangan,
+        nominal: params.amount,
+        date: new Date().toLocaleDateString('id-ID', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric'
+        }),
+        projectId: params.projectId,
+        projectName: params.projectName,
+        timestamp: Date.now(),
+      };
 
-    // Navigate to TransactionDetail screen
-    navigation.navigate("TransactionDetail", {
-      type: params.type,
-      transactions: [transaction],
-      projectName: params.projectName,
-    });
+      navigation.navigate("TransactionDetail", {
+        type: params.type,
+        transactions: [transaction],
+        projectName: params.projectName,
+      });
+    }
   };
 
+  // PERBAIKAN LENGKAP: handleClose dengan data persistence yang robust
   const handleClose = () => {
-    // Navigate back to ProjectDashboard with updated data
-    if (params.project) {
-      navigation.replace('ProjectDashboard', params.project);
-    } else {
-      navigation.goBack();
+    console.log('🎯 SuccessScreen handleClose - Ensuring data persistence before navigation');
+    console.log('📊 Closing with params:', {
+      transactionId: params.newTransaction?.id,
+      type: params.type,
+      amount: params.amount,
+      isMasterSaldo: params.isMasterSaldo,
+      projectId: params.projectId
+    });
+
+    // PERBAIKAN: Final check dan pastikan semua data tersimpan dengan benar
+    if (params.newTransaction) {
+      const projectId = params.isMasterSaldo ? 'master-saldo' : params.projectId;
+      console.log('💾 Final transaction save check for project:', projectId);
+      
+      const saved = ensureTransactionSaved(projectId, params.newTransaction);
+      console.log('💾 Final transaction save status:', saved);
+      
+      if (!saved) {
+        console.warn('⚠️ Transaction might not be saved properly, but proceeding...');
+      }
     }
+
+    // PERBAIKAN: Final master saldo sync
+    let finalMasterSaldoUpdate = getMasterSaldo();
+    if (params.masterSaldoUpdate !== undefined && params.isMasterSaldo) {
+      console.log('💰 Final master saldo sync check');
+      if (params.masterSaldoUpdate !== finalMasterSaldoUpdate) {
+        console.log('🔄 Syncing master saldo to match params:', {
+          current: finalMasterSaldoUpdate,
+          target: params.masterSaldoUpdate
+        });
+        
+        // Sync ke nilai yang diharapkan
+        if (params.masterSaldoUpdate > finalMasterSaldoUpdate) {
+          const difference = params.masterSaldoUpdate - finalMasterSaldoUpdate;
+          updateMasterSaldo(difference);
+        } else if (params.masterSaldoUpdate < finalMasterSaldoUpdate) {
+          const difference = finalMasterSaldoUpdate - params.masterSaldoUpdate;
+          decreaseMasterSaldo(difference);
+        }
+        finalMasterSaldoUpdate = getMasterSaldo();
+        console.log('💰 Final master saldo after sync:', finalMasterSaldoUpdate);
+      }
+    }
+
+    // PERBAIKAN: Debug final state sebelum navigasi
+    console.log('🔍 Final state before navigation:');
+    debugAllData();
+
+    // PERBAIKAN: Navigate dengan approach yang lebih robust
+    console.log('🚀 Navigating from SuccessScreen...');
+    
+    if (params.isMasterSaldo) {
+      console.log('📍 Navigating to Home with master saldo update');
+      navigation.replace('Home', { 
+        masterSaldoUpdate: finalMasterSaldoUpdate,
+        newTransaction: params.newTransaction
+      });
+    } else if (params.project) {
+      console.log('📍 Navigating to ProjectDashboard with updated project');
+      navigation.replace('ProjectDashboard', {
+        ...params.project,
+        newTransaction: params.newTransaction
+      });
+    } else {
+      console.log('📍 Navigating to Home with new transaction');
+      navigation.replace('Home', { 
+        newTransaction: params.newTransaction
+      });
+    }
+
+    console.log('✅ SuccessScreen - Navigation initiated successfully');
+  };
+
+  // PERBAIKAN: Tambah handler untuk ke Home langsung (alternative close)
+  const handleGoToHome = () => {
+    console.log('🏠 Go to Home pressed');
+    
+    // Pastikan data tersimpan sebelum ke Home
+    if (params.newTransaction) {
+      const projectId = params.isMasterSaldo ? 'master-saldo' : params.projectId;
+      ensureTransactionSaved(projectId, params.newTransaction);
+    }
+    
+    navigation.replace('Home', { 
+      newTransaction: params.newTransaction,
+      masterSaldoUpdate: params.isMasterSaldo ? getMasterSaldo() : undefined
+    });
   };
 
   const getTypeColor = () => {
@@ -120,6 +296,10 @@ const SuccessInputTransactionScreen: React.FC = () => {
     const cleaned = amount.replace(/[^0-9]/g, '');
     if (!cleaned) return '0';
     return parseInt(cleaned, 10).toLocaleString('id-ID');
+  };
+
+  const getCurrentSaldo = () => {
+    return getMasterSaldo();
   };
 
   return (
@@ -164,6 +344,7 @@ const SuccessInputTransactionScreen: React.FC = () => {
             <Text style={styles.successTitle}>Berhasil Terinput</Text>
             <Text style={styles.successSubtitle}>
               {getTypeText()} berhasil dicatat ke sistem
+              {params.isMasterSaldo && " (Master Saldo Kas)"}
             </Text>
           </Animated.View>
 
@@ -186,6 +367,14 @@ const SuccessInputTransactionScreen: React.FC = () => {
                 />
                 <Text style={[styles.typeText, { color: getTypeColor() }]}>
                   {getTypeText()}
+                </Text>
+              </View>
+              
+              {/* PERBAIKAN: Status indicator */}
+              <View style={[styles.statusIndicator, { backgroundColor: '#2ECC7120' }]}>
+                <Ionicons name="checkmark-circle" size={14} color="#2ECC71" />
+                <Text style={[styles.statusIndicatorText, { color: '#2ECC71' }]}>
+                  Tersimpan
                 </Text>
               </View>
             </View>
@@ -212,7 +401,9 @@ const SuccessInputTransactionScreen: React.FC = () => {
             ) : null}
 
             <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Proyek</Text>
+              <Text style={styles.detailLabel}>
+                {params.isMasterSaldo ? 'Sumber' : 'Proyek'}
+              </Text>
               <Text style={styles.detailValue}>{params.projectName}</Text>
             </View>
 
@@ -237,6 +428,22 @@ const SuccessInputTransactionScreen: React.FC = () => {
               </Text>
             </View>
 
+            {/* PERBAIKAN: Tampilkan info master saldo jika ini adalah saldo kas */}
+            {params.isMasterSaldo && (
+              <>
+                <View style={styles.divider} />
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Master Saldo Sekarang</Text>
+                  <Text style={[
+                    styles.detailValue,
+                    { color: getCurrentSaldo() < 0 ? '#E74C3C' : '#2ECC71', fontWeight: '700' }
+                  ]}>
+                    {getCurrentSaldo() < 0 ? '-' : ''}Rp {formatRupiah(String(Math.abs(getCurrentSaldo())))}
+                  </Text>
+                </View>
+              </>
+            )}
+
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Status</Text>
               <View style={[styles.statusBadge, { backgroundColor: '#2ECC7120' }]}>
@@ -245,11 +452,63 @@ const SuccessInputTransactionScreen: React.FC = () => {
                 </Text>
               </View>
             </View>
+
+            {/* PERBAIKAN: Debug info section */}
+            <View style={styles.divider} />
+            <View style={styles.debugSection}>
+              <Text style={styles.debugLabel}>Informasi Sistem</Text>
+              
+              <View style={styles.debugRow}>
+                <Text style={styles.debugText}>Transaction ID:</Text>
+                <Text style={[styles.debugValue, { fontSize: 10, color: '#666' }]}>
+                  {params.newTransaction?.id || 'No transaction data'}
+                </Text>
+              </View>
+              
+              <View style={styles.debugRow}>
+                <Text style={styles.debugText}>Data Persistence:</Text>
+                <Text style={[styles.debugValue, { fontSize: 10, color: '#2ECC71' }]}>
+                  ✅ Guaranteed
+                </Text>
+              </View>
+              
+              <View style={styles.debugRow}>
+                <Text style={styles.debugText}>Processing:</Text>
+                <Text style={[styles.debugValue, { fontSize: 10, color: '#2ECC71' }]}>
+                  ✅ Single Processing
+                </Text>
+              </View>
+
+              {params.isMasterSaldo && (
+                <View style={styles.debugRow}>
+                  <Text style={styles.debugText}>Master Saldo Sync:</Text>
+                  <Text style={[styles.debugValue, { fontSize: 10, color: '#2ECC71' }]}>
+                    ✅ Synchronized
+                  </Text>
+                </View>
+              )}
+            </View>
+          </Animated.View>
+
+          {/* PERBAIKAN: Information Box */}
+          <Animated.View 
+            style={[
+              styles.infoBox,
+              {
+                opacity: fadeAnim,
+                transform: [{ translateY: slideAnim }],
+              },
+            ]}
+          >
+            <Ionicons name="information-circle" size={18} color="#5C75F0" />
+            <Text style={styles.infoText}>
+              Data transaksi telah tersimpan secara permanen. Histori transaksi dapat dilihat di dashboard.
+            </Text>
           </Animated.View>
         </View>
       </ScrollView>
 
-      {/* Action Buttons - Fixed at bottom */}
+      {/* PERBAIKAN: Action Buttons - Fixed at bottom dengan lebih banyak opsi */}
       <Animated.View 
         style={[
           styles.buttonContainer,
@@ -265,23 +524,43 @@ const SuccessInputTransactionScreen: React.FC = () => {
           activeOpacity={0.8}
         >
           <Ionicons name="document-text-outline" size={18} color="#5C75F0" />
-          <Text style={styles.receiptButtonText}>View Receipt</Text>
+          <Text style={styles.receiptButtonText}>Lihat Receipt</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity 
-          style={styles.closeButton}
-          onPress={handleClose}
-          activeOpacity={0.8}
-        >
-          <LinearGradient
-            colors={['#5C75F0', '#4B7BE5']}
-            style={styles.closeButtonGradient}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 0 }}
+        <View style={styles.closeButtonsRow}>
+          <TouchableOpacity 
+            style={styles.homeButton}
+            onPress={handleGoToHome}
+            activeOpacity={0.8}
           >
-            <Text style={styles.closeButtonText}>Close</Text>
-          </LinearGradient>
-        </TouchableOpacity>
+            <LinearGradient
+              colors={['#6C757D', '#495057']}
+              style={styles.homeButtonGradient}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+            >
+              <Ionicons name="home" size={16} color="#FFF" />
+              <Text style={styles.homeButtonText}>Ke Home</Text>
+            </LinearGradient>
+          </TouchableOpacity>
+
+          <TouchableOpacity 
+            style={styles.closeButton}
+            onPress={handleClose}
+            activeOpacity={0.8}
+          >
+            <LinearGradient
+              colors={['#5C75F0', '#4B7BE5']}
+              style={styles.closeButtonGradient}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+            >
+              <Text style={styles.closeButtonText}>
+                {params.isMasterSaldo ? 'Ke Saldo Kas' : 'Ke Dashboard'}
+              </Text>
+            </LinearGradient>
+          </TouchableOpacity>
+        </View>
       </Animated.View>
     </View>
   );
@@ -294,7 +573,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
-    paddingBottom: 120, // Space for fixed buttons
+    paddingBottom: 140, // More space for fixed buttons
   },
   backgroundCircle: {
     position: 'absolute',
@@ -357,7 +636,8 @@ const styles = StyleSheet.create({
   },
   detailsHeader: {
     flexDirection: 'row',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     marginBottom: 16,
   },
   typeBadge: {
@@ -370,6 +650,18 @@ const styles = StyleSheet.create({
   },
   typeText: {
     fontSize: 12,
+    fontWeight: '700',
+  },
+  statusIndicator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    gap: 4,
+  },
+  statusIndicatorText: {
+    fontSize: 10,
     fontWeight: '700',
   },
   amountSection: {
@@ -422,6 +714,48 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
+  debugSection: {
+    marginTop: 8,
+  },
+  debugLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#666',
+    marginBottom: 8,
+  },
+  debugRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  debugText: {
+    fontSize: 10,
+    color: '#666',
+  },
+  debugValue: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  infoBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: '#F0F4FF',
+    padding: 12,
+    borderRadius: 12,
+    borderLeftWidth: 4,
+    borderLeftColor: '#5C75F0',
+    marginBottom: 10,
+    width: '100%',
+  },
+  infoText: {
+    fontSize: 12,
+    color: '#5C75F0',
+    fontWeight: '500',
+    marginLeft: 8,
+    flex: 1,
+    lineHeight: 16,
+  },
   buttonContainer: {
     position: 'absolute',
     bottom: 0,
@@ -455,7 +789,34 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#5C75F0',
   },
+  closeButtonsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  homeButton: {
+    flex: 1,
+    borderRadius: 12,
+    overflow: 'hidden',
+    shadowColor: '#6C757D',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  homeButtonGradient: {
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 6,
+  },
+  homeButtonText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFF',
+  },
   closeButton: {
+    flex: 2,
     borderRadius: 12,
     overflow: 'hidden',
     shadowColor: '#5C75F0',

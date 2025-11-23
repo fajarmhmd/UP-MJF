@@ -1,37 +1,30 @@
-import React, { useEffect, useState } from 'react';
+// [file name]: AppNavigator.tsx
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 // Import Screens
-import WelcomeScreen from '../screens/WelcomeScreen';
-import HomeScreen from '../screens/HomeScreen';
-import InputProjectScreen from '../screens/InputProjectScreen'; 
-import NewProjectScreen from '../screens/NewProjectScreen'; 
-import SuccessInputScreen from '../screens/SuccessInputScreen';
-import DetailInputProjectScreen from '../screens/DetailInputProjectScreen'; 
-import SuccessCompletionScreen from '../screens/SuccessCompletionScreen'; 
+import DetailInputProjectScreen from '../screens/DetailInputProjectScreen';
 import FinishedProjectDetailScreen from '../screens/FinishedProjectDetailScreen';
-import SuccessDeletionScreen from '../screens/SuccessDeletionScreen'; 
-import MyProjectScreen from '../screens/MyProjectScreen'
-import ProjectDashboardScreen from "../screens/ProjectDashboardScreen";
-import InputRevenueScreen from '../screens/InputRevenueScreen'; 
+import HomeScreen from '../screens/HomeScreen';
 import InputExpenseScreen from '../screens/InputExpenseScreen';
+import InputProjectScreen from '../screens/InputProjectScreen';
+import InputRevenueScreen from '../screens/InputRevenueScreen';
+// import InputSaldoKasScreen from '../screens/InputSaldoKasScreen';
+import LaporanScreen from '../screens/LaporanScreen';
+import MyProjectScreen from '../screens/MyProjectScreen';
+import NewProjectScreen from '../screens/NewProjectScreen';
+import ProjectDashboardScreen from "../screens/ProjectDashboardScreen";
+import SuccessCompletionScreen from '../screens/SuccessCompletionScreen';
+import SuccessDeletionScreen from '../screens/SuccessDeletionScreen';
+import SuccessInputScreen from '../screens/SuccessInputScreen';
 import SuccessInputTransactionScreen from '../screens/SuccessInputTransactionScreen';
 import TransactionDetailScreen from '../screens/TransactionDetailScreen';
-
+import WelcomeScreen from '../screens/WelcomeScreen';
+import InputSaldoKasScreen from '../screens/InputSaldoKasScreen';
+import SaldoKasDashboardScreen from '../screens/SaldoKasDashboardScreen';
 // Import Utilities
-import { getOnboardingStatus } from '../utils/storage'; 
-
-// --- DEFINISI TIPE PROYEK (SHARED TYPE) ---
-export type ProjectParams = {
-    id: string;
-    name: string;
-    nominal: string; 
-    nilaiKontrak?: string;
-    keterangan: string;
-    status: 'Sedang Berjalan' | 'Selesai';
-    pengeluaran?: string;
-};
+import { getOnboardingStatus } from '../utils/storage';
 
 // --- TRANSACTION TYPE ---
 export type TransactionType = {
@@ -46,6 +39,18 @@ export type TransactionType = {
   timestamp: number;
 };
 
+// --- DEFINISI TIPE PROYEK (SHARED TYPE) ---
+export type ProjectParams = {
+    id: string;
+    name: string;
+    nominal: string; 
+    nilaiKontrak?: string;
+    keterangan: string;
+    status: 'Sedang Berjalan' | 'Selesai';
+    pengeluaran?: string;
+    transactions?: TransactionType[];
+};
+
 // --- DEFINISI TIPE NAVIGASI UTAMA ---
 export type RootStackParamList = {
     Welcome: undefined;
@@ -55,6 +60,7 @@ export type RootStackParamList = {
         completedProject?: ProjectParams; 
         updatedProject?: ProjectParams;
         newTransaction?: TransactionType;
+        masterSaldoUpdate?: number;
     } | undefined; 
     InputProject: undefined; 
     NewProject: undefined;
@@ -72,16 +78,18 @@ export type RootStackParamList = {
     
     InputRevenue: { projectId: string; project: ProjectParams }; 
     InputExpense: { projectId: string; project: ProjectParams };
-    InputPemasukan: undefined;
+    InputSaldoKas: undefined; // NEW
     
-    // Tambahkan route baru untuk success transaction
     SuccessInputTransaction: {
         type: 'pemasukan' | 'pengeluaran';
         amount: string;
         name: string;
+        keterangan?: string;
         projectName: string;
         projectId: string;
         project?: ProjectParams;
+        isMasterSaldo?: boolean;
+        nominalValue?: number;
     };
     
     TransactionDetail: {
@@ -90,9 +98,7 @@ export type RootStackParamList = {
         projectName: string;
     };
     
-    // TAMBAHKAN ROUTE HISTORY
-    History: undefined;
-    TransactionHistory: { projectId: string };
+    LaporanScreen: undefined;
 };
 
 const Stack = createNativeStackNavigator();
@@ -146,13 +152,12 @@ const AppNavigator: React.FC = () => {
         <Stack.Screen name="ProjectDashboard" component={ProjectDashboardScreen} />
         <Stack.Screen name="InputExpense" component={InputExpenseScreen} />
         <Stack.Screen name="InputRevenue" component={InputRevenueScreen} />
-        <Stack.Screen name="InputPemasukan" component={InputRevenueScreen} />
-        
-        {/* Tambahkan route baru */}
+        {/* <Stack.Screen name="InputSaldoKas" component={InputSaldoKasScreen} /> */}
         <Stack.Screen name="SuccessInputTransaction" component={SuccessInputTransactionScreen} />
         <Stack.Screen name="TransactionDetail" component={TransactionDetailScreen} />
-        
-        {/* TAMBAHKAN SCREEN HISTORY */}
+        <Stack.Screen name="LaporanScreen" component={LaporanScreen} />
+        <Stack.Screen name="SaldoKasDashboard" component={SaldoKasDashboardScreen} />
+        <Stack.Screen name="InputSaldoKas" component={InputSaldoKasScreen} />
     </Stack.Navigator>
   );
 };

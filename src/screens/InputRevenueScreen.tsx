@@ -1,21 +1,22 @@
-import React, { useState } from 'react';
-import { 
-    View, 
-    Text, 
-    StyleSheet, 
-    StatusBar, 
-    TextInput, 
-    TouchableOpacity, 
-    Dimensions,
-    Alert,
-    ScrollView
-} from 'react-native';
-import { useNavigation, useRoute } from '@react-navigation/native';
+// [file name]: InputRevenueScreen.tsx
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
+import React, { useState } from 'react';
+import {
+  Alert,
+  Dimensions,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View
+} from 'react-native';
 
-// IMPORT MOCK_PROJECT_DB dari HomeScreen (session-level DB)
-import { MOCK_PROJECT_DB } from './HomeScreen';
+// IMPORT MOCK_PROJECT_DB dan fungsi helper dari HomeScreen
+import { MOCK_PROJECT_DB, addTransactionToProject, updateProjectInDB, getMockProjectDB } from './HomeScreen';
 
 const { width, height } = Dimensions.get('window');
 
@@ -27,6 +28,7 @@ type ProjectType = {
   keterangan: string;
   status: 'Sedang Berjalan' | 'Selesai';
   pengeluaran?: string;
+  transactions?: any[];
 };
 
 /**
@@ -61,6 +63,7 @@ const InputRevenueScreen: React.FC = () => {
   
   const displayedNominal = formatNumber(nominal);
 
+  // PERBAIKAN LENGKAP: handleSave dengan update project data yang benar
   const handleSave = () => {
     if (!revenueName || !nominal) {
         Alert.alert("Data Belum Lengkap", "Mohon isi Nama Pemasukan dan Nominal.");
@@ -74,31 +77,99 @@ const InputRevenueScreen: React.FC = () => {
     }
 
     let updatedProject = existingProject ?? null;
-    if (projectId) {
-      const idx = MOCK_PROJECT_DB.findIndex((p: any) => p.id === projectId);
-      if (idx !== -1) {
-        const currentNominal = parseInt(String(MOCK_PROJECT_DB[idx].nominal ?? '').replace(/[^0-9]/g, '') || '0', 10);
-        const newTotal = currentNominal + nominalValue;
+    let projectIdToUse = projectId || existingProject?.id || '';
+    
+    console.log('💰 InputRevenue - Starting save process:', {
+      projectId: projectIdToUse,
+      nominalValue,
+      existingNominal: existingProject?.nominal
+    });
 
-        MOCK_PROJECT_DB[idx] = {
-          ...MOCK_PROJECT_DB[idx],
-          nominal: String(newTotal),
+    // PERBAIKAN: Buat transaction object yang lengkap
+    const newTransaction = {
+      id: 'trx_' + Date.now().toString(),
+      type: 'pemasukan' as const,
+      name: revenueName,
+      keterangan: keterangan,
+      nominal: String(nominalValue),
+      date: new Date().toLocaleDateString('id-ID', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric'
+      }),
+      projectId: projectIdToUse,
+      projectName: existingProject?.name || 'Unknown Project',
+      timestamp: Date.now(),
+    };
+
+    console.log('💰 Creating revenue transaction:', newTransaction);
+
+    if (projectIdToUse) {
+      // PERBAIKAN: Cari project di database yang ter-update
+      const currentDB = getMockProjectDB();
+      const projectIndex = currentDB.findIndex((p: any) => p.id === projectIdToUse);
+      
+      if (projectIndex !== -1) {
+        // PERBAIKAN: Hitung nominal baru dengan benar
+        const currentProject = currentDB[projectIndex];
+        const currentNominal = parseInt(String(currentProject.nominal ?? '').replace(/[^0-9]/g, '') || '0', 10);
+        const newTotal = currentNominal + nominalValue;
+        
+        console.log('📊 Revenue calculation:', {
+          currentNominal,
+          nominalValue,
+          newTotal
+        });
+
+        // PERBAIKAN: Update project di database dengan nominal baru
+        const updateSuccess = updateProjectInDB(projectIdToUse, {
+          nominal: String(newTotal)
+        });
+
+        if (!updateSuccess) {
+          Alert.alert("Error", "Gagal update data project");
+          return;
+        }
+
+        // Dapatkan project yang sudah diupdate
+        updatedProject = {
+          ...currentProject,
+          nominal: String(newTotal)
         };
 
-        updatedProject = MOCK_PROJECT_DB[idx];
+        console.log('✅ Project updated successfully:', {
+          oldNominal: currentProject.nominal,
+          newNominal: updatedProject.nominal
+        });
+
+        // PERBAIKAN: Pastikan transaction ditambahkan ke project
+        console.log('🔄 Adding transaction to project:', projectIdToUse);
+        const transactionAdded = addTransactionToProject(projectIdToUse, newTransaction);
+        
+        if (transactionAdded) {
+          console.log('✅ Revenue transaction added successfully');
+        } else {
+          console.log('❌ Failed to add revenue transaction');
+          // Tetap lanjut karena project data sudah diupdate
+        }
+
       } else {
+        console.log('❌ Project not found in DB, using existing project data');
         if (existingProject) {
           const curr = parseInt(String(existingProject.nominal ?? '').replace(/[^0-9]/g, '') || '0', 10);
           const newTotal = curr + nominalValue;
           updatedProject = { ...existingProject, nominal: String(newTotal) };
+          
+          // PERBAIKAN: Tambahkan transaction meskipun project tidak ditemukan di DB
+          console.log('🔄 Adding transaction to existing project (not in DB):', projectIdToUse);
+          const transactionAdded = addTransactionToProject(projectIdToUse, newTransaction);
+          
+          if (transactionAdded) {
+            console.log('✅ Revenue transaction added to existing project');
+          }
         } else {
-          updatedProject = {
-            id: projectId,
-            name: existingProject?.name ?? 'Unknown Project',
-            nominal: String(nominalValue),
-            keterangan: existingProject?.keterangan ?? '',
-            status: existingProject?.status ?? 'Sedang Berjalan'
-          } as ProjectType;
+          Alert.alert("Project Tidak Ditemukan", "Tidak ada project yang dipilih.");
+          return;
         }
       }
     } else {
@@ -106,20 +177,42 @@ const InputRevenueScreen: React.FC = () => {
         const curr = parseInt(String(existingProject.nominal ?? '').replace(/[^0-9]/g, '') || '0', 10);
         const newTotal = curr + nominalValue;
         updatedProject = { ...existingProject, nominal: String(newTotal) };
+        
+        // PERBAIKAN: Tambahkan transaction
+        console.log('🔄 Adding transaction to existing project (no projectId):', existingProject.id);
+        const transactionAdded = addTransactionToProject(existingProject.id, newTransaction);
+        
+        if (transactionAdded) {
+          console.log('✅ Revenue transaction added successfully');
+        }
       } else {
         Alert.alert("Project Tidak Ditemukan", "Tidak ada project yang dipilih.");
         return;
       }
     }
 
-    // Navigate to Success Screen instead of ProjectDashboard
+    // PERBAIKAN: Debug final state sebelum navigasi
+    console.log('🎯 Final state before navigation to Success:');
+    console.log('📊 Updated Project:', {
+      id: updatedProject?.id,
+      name: updatedProject?.name,
+      nominal: updatedProject?.nominal,
+      pengeluaran: updatedProject?.pengeluaran
+    });
+    console.log('📊 New Transaction:', newTransaction);
+
+    // PERBAIKAN: Kirim transaction ke Success screen untuk diproses di Home
     navigation.replace("SuccessInputTransaction", {
       type: 'pemasukan',
       amount: nominal,
       name: revenueName,
+      keterangan: keterangan,
       projectName: updatedProject?.name || 'Unknown Project',
-      projectId: projectId || updatedProject?.id || '',
-      project: updatedProject,
+      projectId: projectIdToUse,
+      project: updatedProject, // KIRIM PROJECT YANG SUDAH DIUPDATE
+      newTransaction: newTransaction,
+      nominalValue: nominalValue,
+      isMasterSaldo: false,
     });
   };
 
@@ -160,6 +253,38 @@ const InputRevenueScreen: React.FC = () => {
         <View style={styles.content}>
           <Text style={styles.sectionTitle}>DETAIL INFORMATION</Text>
 
+          {/* PERBAIKAN: Tampilkan info project dengan data real-time */}
+          {existingProject && (
+            <View style={styles.projectInfo}>
+              <Text style={styles.projectInfoLabel}>Project:</Text>
+              <Text style={styles.projectInfoValue}>{existingProject.name}</Text>
+              
+              <View style={styles.projectStats}>
+                <View style={styles.statItem}>
+                  <Text style={styles.statLabel}>Pemasukan Saat Ini:</Text>
+                  <Text style={[styles.statValue, { color: '#2ECC71' }]}>
+                    Rp {formatNumber(existingProject.nominal || '0')}
+                  </Text>
+                </View>
+                <View style={styles.statItem}>
+                  <Text style={styles.statLabel}>Pemasukan Baru:</Text>
+                  <Text style={[styles.statValue, { color: '#5C75F0' }]}>
+                    Rp {displayedNominal || '0'}
+                  </Text>
+                </View>
+                <View style={styles.statItem}>
+                  <Text style={styles.statLabel}>Total Setelah:</Text>
+                  <Text style={[styles.statValue, { color: '#27AE60', fontWeight: '800' }]}>
+                    Rp {formatNumber(String(
+                      parseInt(existingProject.nominal?.replace(/[^0-9]/g, '') || '0', 10) + 
+                      parseInt(nominal || '0', 10)
+                    ))}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          )}
+
           {/* Form: Nama Pemasukan */}
           <Text style={styles.label}>Nama Pemasukan</Text>
           <TextInput
@@ -199,7 +324,7 @@ const InputRevenueScreen: React.FC = () => {
 
           {/* Tombol Simpan */}
           <TouchableOpacity style={styles.saveButton} onPress={handleSave}>
-            <Text style={styles.saveButtonText}>Simpan</Text>
+            <Text style={styles.saveButtonText}>Simpan Pemasukan</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
@@ -267,6 +392,49 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#9AA4B2',
     marginBottom: 20,
+  },
+
+  // PERBAIKAN: Styles untuk project info
+  projectInfo: {
+    backgroundColor: '#FFF',
+    padding: 16,
+    borderRadius: 12,
+    marginBottom: 20,
+    borderLeftWidth: 4,
+    borderLeftColor: '#2ECC71',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  projectInfoLabel: {
+    fontSize: 12,
+    color: '#666',
+    fontWeight: '600',
+    marginBottom: 8,
+  },
+  projectInfoValue: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#333',
+    marginBottom: 12,
+  },
+  projectStats: {
+    gap: 6,
+  },
+  statItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  statLabel: {
+    fontSize: 12,
+    color: '#666',
+  },
+  statValue: {
+    fontSize: 12,
+    fontWeight: '700',
   },
 
   label: {

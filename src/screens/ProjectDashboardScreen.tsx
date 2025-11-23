@@ -1,41 +1,43 @@
-// src/screens/ProjectDashboardScreen.tsx
-import React, { useMemo, useRef, useEffect, useState, useCallback } from "react"; 
+// [file name]: ProjectDashboardScreen.tsx
+import { Ionicons } from "@expo/vector-icons";
+import { useNavigation, useRoute } from "@react-navigation/native";
+import { LinearGradient } from "expo-linear-gradient";
+import { useFocusEffect } from '@react-navigation/native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  StatusBar,
+  Alert,
+  Animated,
+  ColorValue,
   Dimensions,
   Easing,
-  Animated,
-  ColorValue, 
-  PanResponder
+  PanResponder,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View
 } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
-import { useNavigation, useRoute } from "@react-navigation/native";
 
-import { MOCK_PROJECT_DB } from './HomeScreen';
+import { ProjectParams, TransactionType } from '../navigation/AppNavigator';
+import { 
+  getMockProjectDB, 
+  setMockProjectDB, 
+  updateProjectInDB, 
+  deleteProjectFromDB,
+  getProjectTransactions,
+  getProjectTransactionsWithFallback,
+  ensureTransactionSaved,
+  debugAllData
+} from './HomeScreen';
 
-const { width } = Dimensions.get("window");
+const { width, height } = Dimensions.get("window");
 
 const CARD_WIDTH = width * 0.9;
 const CARD_HEIGHT = 220;
 const LIST_HEIGHT = 240; 
 const STACK_OFFSET_Y = 20;
 const FarBottomY = CARD_HEIGHT * 1.5;
-
-export type ProjectParams = {
-  id: string; 
-  name: string;
-  nominal: string;
-  nilaiKontrak?: string; 
-  keterangan?: string;
-  status?: "Sedang Berjalan" | "Selesai";
-  pengeluaran?: string; // <-- pastikan ada
-};
 
 type UpdateParams = ProjectParams & {
     revenueUpdate?: {
@@ -82,11 +84,48 @@ const getTargetOpacity = (itemIndex: number, current: number, dataLength: number
     return 0;
 };
 
+// UPDATE: Transaction History Item Component (Tanpa onPress)
+const TransactionHistoryItem: React.FC<{ transaction: TransactionType }> = ({ transaction }) => {
+  const isPemasukan = transaction.type === 'pemasukan';
+  const iconName = isPemasukan ? 'arrow-down-circle' : 'arrow-up-circle';
+  const iconColor = isPemasukan ? '#2ECC71' : '#E74C3C';
+  const bgColor = isPemasukan ? '#E8F5E9' : '#FFEBEE';
+
+  return (
+    <View style={styles.transactionItem}>
+      <View style={[styles.transactionIcon, { backgroundColor: bgColor }]}>
+        <Ionicons name={iconName} size={20} color={iconColor} />
+      </View>
+      
+      <View style={styles.transactionInfo}>
+        <Text style={styles.transactionName}>{transaction.name}</Text>
+        <Text style={styles.transactionDate}>{transaction.date}</Text>
+        {transaction.keterangan && (
+          <Text style={styles.transactionDescription} numberOfLines={1}>
+            {transaction.keterangan}
+          </Text>
+        )}
+      </View>
+      
+      <View style={styles.transactionAmount}>
+        <Text style={[styles.amountText, { color: iconColor }]}>
+          {isPemasukan ? '+' : '-'} {formatRupiah(transaction.nominal)}
+        </Text>
+        <View style={[styles.typeBadge, { backgroundColor: bgColor }]}>
+          <Text style={[styles.typeText, { color: iconColor }]}>
+            {isPemasukan ? 'MASUK' : 'KELUAR'}
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+};
+
 interface DashboardCardProps {
   label: string;
   sub: string;
   amount: string;
-  colors: readonly [ColorValue, ColorValue, ...ColorValue[]]; 
+  colors: readonly [ColorValue, ColorValue]; // FIX: Hanya 2 color value
   isContract?: boolean;
   index: number;
   currentIndex: number;
@@ -167,7 +206,7 @@ const DashboardCard: React.FC<DashboardCardProps> = React.memo(({
 
                 <View style={styles.cardBottomRow}>
                     <View>
-                        <Text style={styles.cardSub}>Status Proyek</Text>
+                        <Text style={styles.cardSub}>Status :</Text>
                         <Text style={styles.cardLabel} numberOfLines={1}>
                             {label}
                         </Text>
@@ -200,46 +239,107 @@ const ProjectDashboardScreen: React.FC = () => {
   const [projectData, setProjectData] = useState<ProjectParams>(initialProjectData);
   const projectId = projectData.id;
 
+  // UPDATE: State untuk transactions
+  const [transactions, setTransactions] = useState<TransactionType[]>([]);
+  const [menuVisible, setMenuVisible] = useState(false);
+
   const [currentIndex, setCurrentIndex] = useState(0);
   const animatedIndex = useRef(new Animated.Value(0)).current; 
   const autoSlideRef = useRef<NodeJS.Timeout | null>(null); 
 
+  // PERBAIKAN: Load transactions ketika project berubah
   useEffect(() => {
-      const params = (route.params ?? {}) as UpdateParams;
-      const revenueUpdate = params.revenueUpdate;
-      const expenseUpdate = params.expenseUpdate;
+    if (projectId) {
+      console.log('🔄 ProjectDashboard useEffect - Loading transactions for:', projectId);
+      const projectTransactions = getProjectTransactionsWithFallback(projectId);
+      console.log('📊 ProjectDashboard - Loaded transactions:', projectTransactions.length);
+      
+      // Debug detail transaksi
+      projectTransactions.forEach((t, index) => {
+        console.log(`   📝 Transaction ${index}: ${t.type} - ${t.name} - ${t.nominal} - ${t.date}`);
+      });
+      
+      setTransactions(projectTransactions);
+      
+      // Debug semua data untuk memastikan
+      debugAllData();
+    }
+  }, [projectId]);
 
-      let updated = false;
-      let newProjectData = { ...projectData };
-
-      if (revenueUpdate && revenueUpdate.id === projectId) {
-          const currentNominal = parseInt(projectData.nominal.replace(/[^0-9]/g, "") || "0", 10);
-          const newTotalNominal = currentNominal + revenueUpdate.amount;
-          newProjectData.nominal = String(newTotalNominal);
-          const idx = MOCK_PROJECT_DB.findIndex(p => p.id === projectId);
-          if (idx !== -1) {
-              MOCK_PROJECT_DB[idx] = { ...MOCK_PROJECT_DB[idx], nominal: String(newTotalNominal) };
+  // PERBAIKAN LENGKAP: useFocusEffect dengan reload data yang lebih robust
+  useFocusEffect(
+    useCallback(() => {
+      console.log('🎯 ProjectDashboard useFocusEffect - ProjectId:', projectId);
+      
+      if (projectId) {
+        // Reload project data dari database
+        const updatedProject = getMockProjectDB().find(p => p.id === projectId);
+        if (updatedProject) {
+          console.log('🔄 ProjectDashboard - Updating project data:', updatedProject.name);
+          setProjectData(updatedProject);
+        }
+        
+        // Reload transactions dengan fallback
+        const projectTransactions = getProjectTransactionsWithFallback(projectId);
+        console.log('🔄 ProjectDashboard focus effect - Transactions loaded:', projectTransactions.length);
+        
+        // Debug log untuk memastikan transaksi terbaca
+        projectTransactions.forEach((t, index) => {
+          console.log(`   📝 Reloaded Transaction ${index}: ${t.type} - ${t.name} - ${t.nominal}`);
+        });
+        
+        setTransactions(projectTransactions);
+        
+        // Handle new transaction from params dengan approach yang lebih robust
+        const newTransaction = (route.params as any)?.newTransaction;
+        if (newTransaction && newTransaction.projectId === projectId) {
+          console.log('🔄 ProjectDashboard - New transaction received:', newTransaction);
+          
+          // Pastikan transaction tersimpan dengan benar
+          const saved = ensureTransactionSaved(projectId, newTransaction);
+          if (saved) {
+            console.log('✅ New transaction saved successfully');
+            
+            // Reload transactions setelah save
+            const updatedTransactions = getProjectTransactionsWithFallback(projectId);
+            setTransactions(updatedTransactions);
+            
+            // Update project data
+            const currentProject = getMockProjectDB().find(p => p.id === projectId);
+            if (currentProject) {
+              setProjectData(currentProject);
+            }
           }
-          updated = true;
-          navigation.setParams({ revenueUpdate: undefined });
+          
+          // Clear the param
+          navigation.setParams({ newTransaction: undefined } as any);
+        }
       }
+      
+      return () => {
+        console.log('🧹 ProjectDashboard cleanup');
+      };
+    }, [projectId, route.params, navigation])
+  );
 
-      if (expenseUpdate && expenseUpdate.id === projectId) {
-          const currentExpenses = parseInt(projectData.pengeluaran?.replace(/[^0-9]/g, "") || "0", 10);
-          const newTotalExpenses = currentExpenses + expenseUpdate.amount;
-          newProjectData.pengeluaran = String(newTotalExpenses);
-          const idx = MOCK_PROJECT_DB.findIndex(p => p.id === projectId);
-          if (idx !== -1) {
-              MOCK_PROJECT_DB[idx] = { ...MOCK_PROJECT_DB[idx], pengeluaran: String(newTotalExpenses) };
-          }
-          updated = true;
-          navigation.setParams({ expenseUpdate: undefined });
+  // PERBAIKAN: Tambah fungsi refresh manual
+  const handleRefreshTransactions = useCallback(() => {
+    if (projectId) {
+      console.log('🔄 Manual refresh transactions for:', projectId);
+      const projectTransactions = getProjectTransactionsWithFallback(projectId);
+      console.log('📊 Refreshed transactions count:', projectTransactions.length);
+      setTransactions(projectTransactions);
+      
+      // Juga refresh project data
+      const updatedProject = getMockProjectDB().find(p => p.id === projectId);
+      if (updatedProject) {
+        setProjectData(updatedProject);
       }
-
-      if (updated) {
-          setProjectData(newProjectData);
-      }
-  }, [route.params, projectId, navigation, projectData]);
+      
+      // Debug semua data
+      debugAllData();
+    }
+  }, [projectId]);
 
   const pemasukan = useMemo(
       () => parseInt(String(projectData.nominal ?? "").replace(/[^0-9]/g, "") || "0", 10),
@@ -251,20 +351,22 @@ const ProjectDashboardScreen: React.FC = () => {
       [projectData.pengeluaran]
   );
 
-  const totalSaldo = Math.max(0, pemasukan - pengeluaran); // sisa saldo
+  // PERBAIKAN: Biarkan sisa saldo menjadi minus jika pengeluaran > pemasukan
+  const totalSaldo = pemasukan - pengeluaran;
 
   const nilaiKontrakNum = useMemo(
       () => parseInt(String(projectData.nilaiKontrak ?? "").replace(/[^0-9]/g, "") || "0", 10),
       [projectData.nilaiKontrak]
   );
 
+  // FIX: Colors harus berupa tuple dengan tepat 2 elements
   const dashboardData = useMemo(() => ([
     {
       key: "nilaiKontrak",
       label: "Nilai Kontrak",
       sub: "Total Kesepakatan",
       amount: formatRupiah(nilaiKontrakNum), 
-      colors: ["#9B59B6", "#8E44AD"] as readonly [ColorValue, ColorValue],
+      colors: ["rgba(118, 159, 255, 1)", "#000065"] as [ColorValue, ColorValue],
       iconName: "document-text",
       isContract: true,
     },
@@ -273,7 +375,7 @@ const ProjectDashboardScreen: React.FC = () => {
       label: "Pemasukan",
       sub: "Total Dana Masuk",
       amount: formatRupiah(pemasukan), 
-      colors: ["#3A5FCD", "#1A3A8E"] as readonly [ColorValue, ColorValue], 
+      colors: ["#0dfd0d", "rgba(132, 140, 255, 1)"] as [ColorValue, ColorValue], 
       iconName: "cash",
       isContract: false,
     },
@@ -282,7 +384,7 @@ const ProjectDashboardScreen: React.FC = () => {
       label: "Pengeluaran", 
       sub: "Realisasi Biaya",
       amount: formatRupiah(pengeluaran), 
-      colors: ["#E74C3C", "#C0392B"] as readonly [ColorValue, ColorValue],
+      colors: ["#E74C3C", "#83a8ff"] as [ColorValue, ColorValue],
       iconName: "cash-outline",
       isContract: false,
     },
@@ -290,8 +392,10 @@ const ProjectDashboardScreen: React.FC = () => {
       key: "totalSaldo",
       label: "Sisa Saldo",
       sub: "Dana Tersedia",
-      amount: formatRupiah(totalSaldo), 
-      colors: ["#2ECC71", "#27AE60"] as readonly [ColorValue, ColorValue],
+      amount: totalSaldo < 0 
+        ? `-${formatRupiah(Math.abs(totalSaldo))}` 
+        : formatRupiah(totalSaldo), 
+      colors: totalSaldo < 0 ? ["#FF5252", "#D32F2F"] as [ColorValue, ColorValue] : ["#4ae3e3", "#114860"] as [ColorValue, ColorValue],
       iconName: "wallet",
       isContract: false,
     },
@@ -314,6 +418,52 @@ const ProjectDashboardScreen: React.FC = () => {
         return { rangeY, rangeScale, rangeOpacity };
     });
   }, [dataLength]);
+
+  // UPDATE: Menu Functions
+  const openMenu = () => setMenuVisible(true);
+  const closeMenu = () => setMenuVisible(false);
+
+  const handleSelesaiProject = () => {
+    closeMenu();
+    
+    const updatedProject = {
+      ...projectData,
+      status: 'Selesai' as const
+    };
+
+    // FIX: Gunakan function untuk update
+    updateProjectInDB(projectId, { status: 'Selesai' });
+
+    setProjectData(updatedProject);
+    
+    Alert.alert(
+      "Berhasil",
+      "Project telah diselesaikan",
+      [{ text: "OK", onPress: () => navigation.replace("Home", { completedProject: updatedProject }) }]
+    );
+  };
+
+  const handleHapusProject = () => {
+    closeMenu();
+    
+    Alert.alert(
+      "Hapus Project",
+      "Apakah Anda yakin ingin menghapus project ini?",
+      [
+        { text: "Batal", style: "cancel" },
+        { 
+          text: "Hapus", 
+          style: "destructive",
+          onPress: () => {
+            // FIX: Gunakan function untuk delete
+            deleteProjectFromDB(projectId);
+            
+            navigation.replace("Home", { deletedId: projectId });
+          }
+        }
+      ]
+    );
+  };
 
   const handleNext = useCallback(() => {
     setCurrentIndex(prevIndex => Math.min(prevIndex + 1, dataLength - 1));
@@ -402,26 +552,51 @@ const ProjectDashboardScreen: React.FC = () => {
     <View style={styles.screen}>
       <StatusBar barStyle="dark-content" backgroundColor="#fff" />
       
-      <View style={styles.header}>
-        <TouchableOpacity 
-            onPress={() => navigation.goBack()} 
-            style={styles.headerBack}
-        >
-          <Ionicons name="chevron-back" size={24} color="#222" />
-        </TouchableOpacity>
+      {/* FIXED HEADER - Tidak ikut scroll */}
+      <View style={styles.fixedHeader}>
+        <View style={styles.header}>
+          <TouchableOpacity 
+              onPress={() => navigation.goBack()} 
+              style={styles.headerBack}
+          >
+            <Ionicons name="chevron-back" size={24} color="#222" />
+          </TouchableOpacity>
 
-        <View style={styles.headerTextWrap}>
-          <Text style={styles.headerSmall}>Project Dashboard</Text>
-          <Text numberOfLines={2} style={styles.headerTitle}>
-            {projectData.name ?? "—"}
-          </Text>
+          <View style={styles.headerTextWrap}>
+            <Text style={styles.headerSmall}>Project Dashboard</Text>
+            <Text numberOfLines={2} style={styles.headerTitle}>
+              {projectData.name ?? "—"}
+            </Text>
+          </View>
+
+          {/* Menu Titik Tiga */}
+          <TouchableOpacity onPress={openMenu} style={styles.menuButton}>
+            <Ionicons name="ellipsis-vertical" size={24} color="#222" />
+          </TouchableOpacity>
         </View>
-      </View>
 
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-      >
+        {/* Menu Options */}
+        {menuVisible && (
+          <View style={styles.menuOptions}>
+            <TouchableOpacity 
+              style={styles.menuOption}
+              onPress={handleSelesaiProject}
+            >
+              <Ionicons name="checkmark-circle" size={20} color="#2ECC71" />
+              <Text style={styles.menuOptionText}>Selesai</Text>
+            </TouchableOpacity>
+            
+            <TouchableOpacity 
+              style={styles.menuOption}
+              onPress={handleHapusProject}
+            >
+              <Ionicons name="trash" size={20} color="#E74C3C" />
+              <Text style={[styles.menuOptionText, { color: '#E74C3C' }]}>Hapus</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Cards Container - Fixed di atas */}
         <View 
             style={styles.cardsRowContainer} 
             {...panResponder.panHandlers} 
@@ -468,7 +643,7 @@ const ProjectDashboardScreen: React.FC = () => {
                 onPress={handleGoToInputRevenue}
             >
                 <View style={styles.menuIconWrap}>
-                  <Ionicons name="wallet-outline" size={28} color="#3A5FCD" />
+                  <Ionicons name="wallet-outline" size={31} color="#3A5FCD" />
                 </View>
                 <Text style={styles.menuText}>Pemasukan</Text>
             </TouchableOpacity>
@@ -479,34 +654,65 @@ const ProjectDashboardScreen: React.FC = () => {
                 onPress={handleGoToInputExpense}
             >
                 <View style={styles.menuIconWrap}>
-                  <Ionicons name="document-text-outline" size={28} color="#E74C3C" />
+                  <Ionicons name="document-text-outline" size={31} color="#E74C3C" />
                 </View>
                 <Text style={styles.menuText}>Pengeluaran</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.menuItem} activeOpacity={0.8}>
+            <TouchableOpacity 
+                style={styles.menuItem} 
+                activeOpacity={0.8}
+                onPress={() => navigation.navigate("LaporanScreen")}
+            >
                 <View style={styles.menuIconWrap}>
-                  <Ionicons name="pie-chart-outline" size={28} color="#2ECC71" />
+                  <Ionicons name="pie-chart-outline" size={31} color="#2ECC71" />
                 </View>
                 <Text style={styles.menuText}>Laporan</Text>
             </TouchableOpacity>
-
-            <TouchableOpacity style={styles.menuItem} activeOpacity={0.8}>
-                <View style={styles.menuIconWrap}>
-                  <Ionicons name="folder-open" size={28} color="#9B59B6" />
-                </View>
-                <Text style={styles.menuText}>Detail Proyek</Text>
-            </TouchableOpacity>
         </View>
 
-        <Text style={styles.sectionTitle}>Histori Transaksi Terakhir</Text>
-
-        <View style={styles.histEmpty}>
-          <Ionicons name="document-text-outline" size={20} color="#9AA4B2" />
-          <Text style={{ color: "#9AA4B2", marginLeft: 8, fontWeight: '500' }}>Belum ada catatan transaksi keuangan.</Text>
+        {/* PERBAIKAN: Section Header dengan Refresh Button */}
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Histori Transaksi</Text>
+          <TouchableOpacity onPress={handleRefreshTransactions}>
+            <View style={styles.refreshButton}>
+              <Ionicons name="refresh" size={20} color="#5C75F0" />
+              <Text style={styles.refreshText}>{transactions.length}</Text>
+            </View>
+          </TouchableOpacity>
         </View>
+      </View>
+
+      {/* SCROLLABLE CONTENT - Hanya histori yang bisa discroll */}
+      <ScrollView
+        style={styles.scrollableContent}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* UPDATE: Histori Section dengan data real - Hanya menampilkan 3 terakhir tanpa tombol */}
+        {transactions.length === 0 ? (
+          <View style={styles.histEmpty}>
+            <Ionicons name="document-text-outline" size={20} color="#9AA4B2" />
+            <Text style={{ color: "#9AA4B2", marginLeft: 8, fontWeight: '500' }}>
+              Belum ada catatan transaksi keuangan.
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.transactionsList}>
+            {transactions.slice(0, 3).map((transaction) => (
+              <TransactionHistoryItem
+                key={transaction.id}
+                transaction={transaction}
+              />
+            ))}
+          </View>
+        )}
+        
+        {/* Spacer untuk bottom button */}
+        <View style={{ height: 100 }} />
       </ScrollView>
 
+      {/* Fixed Bottom Button */}
       <View style={styles.bottomWrap}>
         <TouchableOpacity
           style={styles.homeButton}
@@ -525,9 +731,32 @@ const ProjectDashboardScreen: React.FC = () => {
 
 export default ProjectDashboardScreen;
 
-/* styles (copy dari kode awal, sama seperti sebelumnya) */
+/* styles - UPDATE: Tambahkan styles untuk fixed header dan scrollable content */
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#F7F9FB" },
+  screen: { 
+    flex: 1, 
+    backgroundColor: "#F7F9FB" 
+  },
+  
+  // FIXED HEADER - Tidak ikut scroll
+  fixedHeader: {
+    backgroundColor: "#F7F9FB",
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E7ECF3',
+  },
+  
+  // SCROLLABLE CONTENT
+  scrollableContent: {
+    flex: 1,
+  },
+  
+  scrollContent: {
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    paddingBottom: 20,
+  },
+
   header: {
     flexDirection: "row",
     alignItems: "center",
@@ -543,13 +772,47 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   headerTextWrap: { 
+    marginTop: 35,
     marginLeft: 10,
     flexShrink: 1, 
   },
   headerSmall: { color: "#666", fontSize: 13, fontWeight: '500' },
   headerTitle: { fontSize: 24, fontWeight: "900", color: "#0A0A0A" },
-
-  content: { paddingBottom: 140 },
+  menuButton: {
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: 12,
+    marginTop: 35,
+  },
+  menuOptions: {
+    position: 'absolute',
+    top: 80,
+    right: 18,
+    backgroundColor: '#FFF',
+    borderRadius: 12,
+    padding: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 4,
+    zIndex: 1000,
+  },
+  menuOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    minWidth: 120,
+  },
+  menuOptionText: {
+    marginLeft: 8,
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#333',
+  },
 
   cardsRowContainer: {
     height: LIST_HEIGHT, 
@@ -668,7 +931,7 @@ const styles = StyleSheet.create({
   dotIndicatorContainer: {
     flexDirection: 'row',
     justifyContent: 'center',
-    marginBottom: 30,
+    marginBottom: 10,
   },
   dot: {
     height: 8,
@@ -678,13 +941,13 @@ const styles = StyleSheet.create({
   },
 
   menuGrid: {
-    marginTop: 6,
-    paddingHorizontal: 18,
+    paddingHorizontal: 30,
     flexDirection: "row",
-    justifyContent: "space-between",
+    justifyContent: "space-around",
+    marginBottom: 20,
   },
   menuItem: {
-    width: (width - 18 * 2 - 12 * 3) / 4,
+    width: (width - 18 * 2 - 12 * 3) / 3,
     height: 100, 
     backgroundColor: "#F7F9FB",
     borderRadius: 18, 
@@ -694,13 +957,10 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 4, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
-    elevation: 6,
-    borderWidth: 1,
-    borderColor: '#E7ECF3',
   },
   menuIconWrap: {
-    width: 55, 
-    height: 55,
+    width: 60, 
+    height: 60,
     borderRadius: 18,
     backgroundColor: "#fff",
     alignItems: "center",
@@ -722,19 +982,38 @@ const styles = StyleSheet.create({
       marginTop: 2 
     },
 
-  sectionTitle: {
-    marginTop: 30, 
+  // UPDATE: Styles untuk section header dengan refresh button
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     marginBottom: 12,
     paddingHorizontal: 18,
+  },
+  sectionTitle: {
     fontWeight: "800",
     fontSize: 18,
     color: "#111",
   },
+  refreshButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F0F4FF',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+    gap: 4,
+  },
+  refreshText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#5C75F0',
+  },
+
   histEmpty: {
     paddingHorizontal: 18,
     paddingVertical: 22,
     backgroundColor: "#fff",
-    marginHorizontal: 18,
     borderRadius: 16, 
     borderWidth: 1,
     borderColor: "#E7ECF3",
@@ -745,6 +1024,80 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowRadius: 6,
     shadowOpacity: 0.05,
+  },
+
+  // UPDATE: Styles untuk transaction items
+  transactionsList: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E7ECF3',
+    overflow: 'hidden',
+    shadowColor: "#00000010",
+    shadowOffset: { width: 0, height: 4 },
+    shadowRadius: 6,
+    shadowOpacity: 0.05,
+    elevation: 3,
+  },
+
+  transactionItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F7F9FB',
+  },
+
+  transactionIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12,
+  },
+
+  transactionInfo: {
+    flex: 1,
+  },
+
+  transactionName: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#333',
+    marginBottom: 2,
+  },
+
+  transactionDate: {
+    fontSize: 12,
+    color: '#666',
+    marginBottom: 2,
+  },
+
+  transactionDescription: {
+    fontSize: 11,
+    color: '#999',
+  },
+
+  transactionAmount: {
+    alignItems: 'flex-end',
+  },
+
+  amountText: {
+    fontSize: 14,
+    fontWeight: '800',
+    marginBottom: 4,
+  },
+
+  typeBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+
+  typeText: {
+    fontSize: 10,
+    fontWeight: '700',
   },
 
   bottomWrap: {
